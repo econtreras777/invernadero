@@ -15,20 +15,25 @@ async function iniciar() {
   config = await resp.json();
   renderizarMatriz();
   seleccionarPlanta("P1");
-  conectarHiveMQ();
+  conectarBroker();
 }
 
-function conectarHiveMQ() {
+function conectarBroker() {
   const badge = document.getElementById("badge-mqtt");
-  client = mqtt.connect(config.broker_wss, {
-    username: config.usuario,
-    password: config.password,
-    clientId: "WebCNC_" + Math.random().toString(16).slice(2, 8)
-  });
+  const opciones = {
+    clientId: "WebCNC_" + Math.random().toString(16).slice(2, 8),
+    keepalive: 60
+  };
+  if (config.usuario) {
+    opciones.username = config.usuario;
+    opciones.password = config.password;
+  }
+
+  client = mqtt.connect(config.broker_wss, opciones);
 
   client.on("connect", () => {
     conectado = true;
-    badge.textContent = "Conectado HiveMQ";
+    badge.textContent = "Conectado EMQX";
     badge.className = "badge online";
     setEstado("En espera de órdenes");
     client.subscribe(config.topic_status);
@@ -41,7 +46,7 @@ function conectarHiveMQ() {
       const [x, y, z] = msg.replace("POS:", "").split(",").map(Number);
       posActual = { x, y, z };
       document.getElementById("lbl-coords").textContent = `X: ${x} | Y: ${y} | Z: ${z}`;
-    } else if (["HOME_OK", "HOMEZ_OK", "GOTO_OK", "RIEGO_OK", "READY"].includes(msg)) {
+    } else if (["HOME_OK", "HOMEZ_OK", "GOTO_OK", "RIEGO_OK", "PLANTA_OK", "READY"].includes(msg)) {
       if (resolverAckActual && msg === ackEsperadoActual) {
         const res = resolverAckActual;
         resolverAckActual = null;
@@ -54,7 +59,7 @@ function conectarHiveMQ() {
 
   client.on("close", () => {
     conectado = false;
-    badge.textContent = "Desconectado HiveMQ";
+    badge.textContent = "Desconectado";
     badge.className = "badge offline";
   });
 }
@@ -63,7 +68,7 @@ function enviarRaw(cmd) {
   if (conectado && client) client.publish(config.topic_cmd, cmd);
 }
 
-function enviarYEsperarAck(cmd, ackEsperado, timeoutMs = 25000) {
+function enviarYEsperarAck(cmd, ackEsperado, timeoutMs = 90000) {
   return new Promise((resolve) => {
     if (cancelarCiclo) return resolve(false);
     ackEsperadoActual = ackEsperado;
@@ -83,7 +88,7 @@ function enviarYEsperarAck(cmd, ackEsperado, timeoutMs = 25000) {
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function encolarTarea(tarea) {
-  if (!conectado) return alert("Aún no estás conectado a HiveMQ Cloud.");
+  if (!conectado) return alert("Aún no estás conectado al broker MQTT.");
   colaTareas.push(tarea);
   if (!procesando) procesarCola();
 }
@@ -93,19 +98,20 @@ async function procesarCola() {
   while (colaTareas.length > 0) {
     const tarea = colaTareas.shift();
     const tipo = tarea[0];
+    cancelarCiclo = false;
 
     if (tipo === "HOME") {
-      setEstado("Ejecutando HOME físico...");
-      await enviarYEsperarAck("HOME", "HOME_OK", 30000);
+      setEstado("Ejecutando HOME rápido...");
+      await enviarYEsperarAck("HOME", "HOME_OK", 60000);
       setEstado("HOME completado (0,0,0)");
     } else if (tipo === "HOMEZ") {
       setEstado("Subiendo Z a límite superior...");
-      await enviarYEsperarAck("HOMEZ", "HOMEZ_OK", 20000);
+      await enviarYEsperarAck("HOMEZ", "HOMEZ_OK", 30000);
       setEstado("Eje Z arriba en límite");
     } else if (tipo === "GOTO") {
       const [, x, y, z] = tarea;
       setEstado(`Moviendo a (${x}, ${y}, ${z})...`);
-      await enviarYEsperarAck(`GOTO:${x},${y},${z}`, "GOTO_OK");
+      await enviarYEsperarAck(`GOTO:${x},${y},${z}`, "GOTO_OK", 65000);
       setEstado("Posición alcanzada");
     } else if (tipo === "PLANTA") {
       const [, clave, regar] = tarea;
@@ -113,21 +119,24 @@ async function procesarCola() {
     } else if (tipo === "BOMBA") {
       const ms = tarea[1];
       enviarRaw(`TIEMPO:${ms}`);
-      await esperar(100);
+      await esperar(150);
       setEstado(`Probando bomba (${ms} ms)...`);
-      await enviarYEsperarAck("BOMBA", "RIEGO_OK", ms + 5000);
+      await enviarYEsperarAck("BOMBA", "RIEGO_OK", ms + 10000);
       setEstado("Prueba de bomba finalizada");
     } else if (tipo === "CICLO") {
-      cancelarCiclo = false;
       const zigzag = ["P1", "P2", "P3", "P4", "P8", "P7", "P6", "P5", "P9", "P10", "P11", "P12"];
       for (const clave of zigzag) {
         if (cancelarCiclo) break;
         const ok = await ejecutarSecuenciaPlanta(clave, true);
-        if (!ok) break;
+        if (!ok) {
+          setEstado(`Ciclo detenido en ${clave}`);
+          break;
+        }
+        await esperar(400);
       }
       if (!cancelarCiclo) {
         setEstado("Regresando a Origen (0,0,0)...");
-        await enviarYEsperarAck("GOTO:0,0,0", "GOTO_OK");
+        await enviarYEsperarAck("GOTO:0,0,0", "GOTO_OK", 65000);
         setEstado("Ciclo 3x4 completado");
       }
     }
@@ -138,25 +147,20 @@ async function procesarCola() {
 async function ejecutarSecuenciaPlanta(clave, regar) {
   const p = config.plantas[clave];
   seleccionarPlanta(clave);
-  setEstado(`Yendo a ${clave}...`);
-  const llego = await enviarYEsperarAck(`GOTO:${p.x},${p.y},${p.z}`, "GOTO_OK");
-  if (!llego || cancelarCiclo) return false;
 
-  if (regar) {
-    const ms = Number(document.getElementById("inp-tiempo").value) || p.riego_ms;
-    p.riego_ms = ms;
-    enviarRaw(`TIEMPO:${ms}`);
-    await esperar(100);
-    setEstado(`Regando ${clave} (${ms} ms)...`);
-    const rego = await enviarYEsperarAck("BOMBA", "RIEGO_OK", ms + 5000);
-    if (!rego || cancelarCiclo) return false;
-
-    await esperar(400);
-    setEstado(`Subiendo Z a límite tras regar ${clave}...`);
-    await enviarYEsperarAck("HOMEZ", "HOMEZ_OK", 20000);
+  if (!regar) {
+    setEstado(`Posicionando en ${clave}...`);
+    const ok = await enviarYEsperarAck(`GOTO:${p.x},${p.y},${p.z}`, "GOTO_OK", 65000);
+    if (ok) setEstado(`Posicionado en ${clave}`);
+    return ok;
   }
-  setEstado(`${clave} lista (Z arriba en espera)`);
-  return true;
+
+  const ms = Number(document.getElementById("inp-tiempo").value) || p.riego_ms;
+  p.riego_ms = ms;
+  setEstado(`Ejecutando ciclo completo en ${clave}...`);
+  const ok = await enviarYEsperarAck(`PLANTA:${p.x},${p.y},${p.z},${ms}`, "PLANTA_OK", 90000 + ms);
+  if (ok) setEstado(`${clave} regada y Z arriba en espera`);
+  return ok;
 }
 
 function renderizarMatriz() {
