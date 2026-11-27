@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CNC Invernadero 3x4 - Control Remoto 4G MQTT</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="status-group">
+      <span id="badge-mqtt" class="badge offline">Desconectado HiveMQ</span>
+      <span id="lbl-estado">Esperando conexión...</span>
+    </div>
+    <div id="lbl-coords" class="coords">X: 0 | Y: 0 | Z: 0</div>
+  </header>
+
+  <main class="layout">
+    <section class="panel left">
+      <h2>Operación y Control Manual</h2>
+      <button class="btn purple" onclick="encolarTarea(['HOME'])">HOME FÍSICO (X+, Y-, Z-) = (0,0,0)</button>
+      <div class="row">
+        <button class="btn orange" onclick="encolarTarea(['HOMEZ'])">Subir Z a Limit (HOMEZ)</button>
+        <button class="btn cyan" onclick="encolarTarea(['GOTO', 0, 0, 0])">Origen (0,0,0)</button>
+      </div>
+
+      <div class="box">
+        <h3>Bomba L298N (Pines 36, 38, 40)</h3>
+        <div class="row">
+          <label for="inp-tiempo">Tiempo riego (ms):</label>
+          <input id="inp-tiempo" type="number" value="2500" min="200" max="30000" />
+        </div>
+        <button class="btn orange" onclick="probarBomba()">Probar / Purgar Bomba</button>
+      </div>
+
+      <div class="box">
+        <h3>Control Manual (Pasos)</h3>
+        <select id="sel-pasos">
+          <option value="50">50 pasos</option>
+          <option value="200" selected>200 pasos</option>
+          <option value="800">800 pasos</option>
+          <option value="2000">2000 pasos</option>
+        </select>
+        <div class="pad">
+          <div></div>
+          <button class="btn slate" onclick="moverManual('Y', 1)">Y +</button>
+          <div></div>
+          <button class="btn slate" onclick="moverManual('Z', 1)">Z+ Bajar</button>
+
+          <button class="btn slate" onclick="moverManual('X', -1)">X -</button>
+          <div></div>
+          <button class="btn slate" onclick="moverManual('X', 1)">X +</button>
+          <div></div>
+
+          <div></div>
+          <button class="btn slate" onclick="moverManual('Y', -1)">Y -</button>
+          <div></div>
+          <button class="btn slate" onclick="moverManual('Z', -1)">Z- Subir</button>
+        </div>
+      </div>
+
+      <button class="btn green big" onclick="iniciarCicloZigzag()">INICIAR CICLO COMPLETO 3x4 (12 PLANTAS)</button>
+      <button class="btn red big" onclick="paroEmergencia()">PARO DE EMERGENCIA (S)</button>
+    </section>
+
+    <section class="panel right">
+      <h2>Matriz de Cultivo 3x4 (Desde JSON)</h2>
+      <p id="lbl-seleccion" class="info-bar">Selecciona una planta</p>
+      <div id="grid-plantas" class="grid-3x4"></div>
+
+      <div class="row actions">
+        <button class="btn cyan" onclick="irPlantaSeleccionada(false)">Ir a Planta (Solo Posicionar)</button>
+        <button class="btn green" onclick="irPlantaSeleccionada(true)">Ir a Planta, Regar y Subir Z</button>
+        <button class="btn pink" onclick="descargarJsonActualizado()">Guardar Posición y Descargar JSON</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

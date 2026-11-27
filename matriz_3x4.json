@@ -1,0 +1,21 @@
+{
+  "broker_wss": "wss://810eb95b7b3f456990ad8fce9280f402.s1.eu.hivemq.cloud:8884/mqtt",
+  "usuario": "usuario_invernadero",
+  "password": "Invernadero2026!",
+  "topic_cmd": "invernadero/cnc/cmd",
+  "topic_status": "invernadero/cnc/status",
+  "plantas": {
+    "P1":  {"fila": 0, "col": 0, "x": -8381,  "y": 23439, "z": 7200, "riego_ms": 2500},
+    "P2":  {"fila": 0, "col": 1, "x": -8381,  "y": 15870, "z": 7200, "riego_ms": 2500},
+    "P3":  {"fila": 0, "col": 2, "x": -8381,  "y": 6869,  "z": 7200, "riego_ms": 2500},
+    "P4":  {"fila": 0, "col": 3, "x": -8381,  "y": 223,   "z": 7200, "riego_ms": 2500},
+    "P5":  {"fila": 1, "col": 0, "x": -15287, "y": 23439, "z": 7200, "riego_ms": 2500},
+    "P6":  {"fila": 1, "col": 1, "x": -15287, "y": 15870, "z": 7200, "riego_ms": 2500},
+    "P7":  {"fila": 1, "col": 2, "x": -15287, "y": 6869,  "z": 7200, "riego_ms": 2500},
+    "P8":  {"fila": 1, "col": 3, "x": -15287, "y": 223,   "z": 7200, "riego_ms": 2500},
+    "P9":  {"fila": 2, "col": 0, "x": -22193, "y": 23439, "z": 7200, "riego_ms": 2500},
+    "P10": {"fila": 2, "col": 1, "x": -22193, "y": 15870, "z": 7200, "riego_ms": 2500},
+    "P11": {"fila": 2, "col": 2, "x": -22193, "y": 6869,  "z": 7200, "riego_ms": 2500},
+    "P12": {"fila": 2, "col": 3, "x": -22193, "y": 223,   "z": 7200, "riego_ms": 2500}
+  }
+}
