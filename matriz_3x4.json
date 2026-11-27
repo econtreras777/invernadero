@@ -1,9 +1,9 @@
 {
-  "broker_wss": "wss://810eb95b7b3f456990ad8fce9280f402.s1.eu.hivemq.cloud:8884/mqtt",
-  "usuario": "usuario_invernadero",
-  "password": "Invernadero2026!",
-  "topic_cmd": "invernadero/cnc/cmd",
-  "topic_status": "invernadero/cnc/status",
+  "broker_wss": "wss://broker.emqx.io:8084/mqtt",
+  "usuario": "",
+  "password": "",
+  "topic_cmd": "edwin777/invernadero_colima_3x4/cmd",
+  "topic_status": "edwin777/invernadero_colima_3x4/status",
   "plantas": {
     "P1":  {"fila": 0, "col": 0, "x": -8381,  "y": 23439, "z": 7200, "riego_ms": 2500},
     "P2":  {"fila": 0, "col": 1, "x": -8381,  "y": 15870, "z": 7200, "riego_ms": 2500},
