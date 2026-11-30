@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>AgroCNC 4×4 · Control Remoto 4G</title>
+  <title>AgroCNC 4×4 · Control Remoto 4G + IA</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5.0" />
+  <link rel="stylesheet" href="style.css?v=6.0" />
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 </head>
 <body>
@@ -22,7 +22,7 @@
       </div>
       <div>
         <h1>AgroCNC 4×4</h1>
-        <span class="subtitle">Invernadero Autónomo · 4G MQTT</span>
+        <span class="subtitle">Invernadero Autónomo · 4G MQTT + reCamera IA</span>
       </div>
     </div>
 
@@ -65,40 +65,75 @@
   </div>
 
   <main class="dashboard">
-    <section class="card matrix-section">
-      <div class="card-header">
-        <div>
-          <h2>Matriz de Cultivo 4×4</h2>
-          <p class="muted">Selecciona una planta para posicionar, regar o ajustar tiempo</p>
-        </div>
-        <div class="legend">
-          <span class="legend-item"><i class="lg-dot lg-idle"></i>Lista</span>
-          <span class="legend-item"><i class="lg-dot lg-sel"></i>Activa</span>
-          <span class="legend-item"><i class="lg-dot lg-done"></i>Regada</span>
-        </div>
-      </div>
-
-      <div id="grid-plantas" class="grid-4x4"></div>
-
-      <div class="selected-bar">
-        <div class="selected-info">
-          <div class="selected-title">
-            <span id="sel-clave" class="tag-plant">P1</span>
-            <span id="sel-pos-tag" class="muted">Fila 0 · Col 0</span>
+    <div class="left-column">
+      <section class="card camera-section">
+        <div class="card-header">
+          <div>
+            <h2>Visión en Vivo · reCamera 2002W</h2>
+            <p id="cam-meta" class="muted">Esperando transmisión desde EMQX...</p>
           </div>
-          <div class="selected-coords">
-            <span>X: <strong id="sel-x">0</strong></span>
-            <span>Y: <strong id="sel-y">0</strong></span>
-            <span>Z: <strong id="sel-z">0</strong></span>
+          <div class="cam-controls">
+            <span id="cam-badge" class="pill pill-offline">
+              <span class="dot"></span>Sin señal
+            </span>
+            <select id="sel-cam-grid" class="select-compact" onchange="cambiarEncuadreCamara()">
+              <option value="4x3" selected>Vista 4×3 (P1–P12)</option>
+              <option value="4x4">Vista 4×4 (P1–P16)</option>
+            </select>
+            <button id="btn-toggle-boxes" class="btn btn-sm btn-secondary active-toggle" onclick="toggleCajasIA()">Cajas IA</button>
+            <button id="btn-toggle-grid" class="btn btn-sm btn-secondary active-toggle" onclick="toggleRejillaCam()">Rejilla</button>
           </div>
         </div>
 
-        <div class="selected-actions">
-          <button class="btn btn-sky" onclick="irPlantaSeleccionada(false)">Solo Posicionar</button>
-          <button class="btn btn-primary" onclick="irPlantaSeleccionada(true)">Ir, Regar y Subir Z</button>
+        <div class="cam-stage">
+          <div id="cam-placeholder" class="cam-placeholder">
+            Conectado al tópico de cámara. Esperando el siguiente fotograma (cada 3 s)...
+          </div>
+          <img id="cam-feed" class="cam-feed hidden" alt="Vista en vivo del invernadero" />
+          <canvas id="cam-overlay" class="cam-overlay"></canvas>
         </div>
-      </div>
-    </section>
+
+        <div id="cam-tags" class="cam-tags">
+          <span class="tag-empty">Sin detecciones recientes</span>
+        </div>
+      </section>
+
+      <section class="card matrix-section">
+        <div class="card-header">
+          <div>
+            <h2>Matriz de Cultivo 4×4</h2>
+            <p class="muted">Selecciona una planta para posicionar, regar o ver su estado IA</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="lg-dot lg-idle"></i>Lista</span>
+            <span class="legend-item"><i class="lg-dot lg-sel"></i>Activa</span>
+            <span class="legend-item"><i class="lg-dot lg-done"></i>Regada</span>
+            <span class="legend-item"><i class="lg-dot lg-dry"></i>Seca IA</span>
+          </div>
+        </div>
+
+        <div id="grid-plantas" class="grid-4x4"></div>
+
+        <div class="selected-bar">
+          <div class="selected-info">
+            <div class="selected-title">
+              <span id="sel-clave" class="tag-plant">P1</span>
+              <span id="sel-pos-tag" class="muted">Fila 0 · Col 0</span>
+            </div>
+            <div class="selected-coords">
+              <span>X: <strong id="sel-x">0</strong></span>
+              <span>Y: <strong id="sel-y">0</strong></span>
+              <span>Z: <strong id="sel-z">0</strong></span>
+            </div>
+          </div>
+
+          <div class="selected-actions">
+            <button class="btn btn-sky" onclick="irPlantaSeleccionada(false)">Solo Posicionar</button>
+            <button class="btn btn-primary" onclick="irPlantaSeleccionada(true)">Ir, Regar y Subir Z</button>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <aside class="card control-section">
       <nav class="tabs" role="tablist">
@@ -108,6 +143,39 @@
       </nav>
 
       <div id="tab-operacion" class="tab-panel active">
+        <div class="control-block">
+          <div class="block-head">
+            <h3>Modo de Control IA</h3>
+            <span id="lbl-modo-pill" class="mono-pill">MANUAL</span>
+          </div>
+          <div class="mode-selector">
+            <button id="mode-manual" class="mode-btn active" onclick="cambiarModo('MANUAL')">Manual</button>
+            <button id="mode-asistido" class="mode-btn" onclick="cambiarModo('ASISTIDO')">Asistido</button>
+            <button id="mode-autonomo" class="mode-btn" onclick="cambiarModo('AUTONOMO')">Autónomo</button>
+          </div>
+          <p id="mode-desc" class="muted small">
+            Solo tú envías órdenes. La cámara muestra video y detecciones en tiempo real sin activar el riego.
+          </p>
+
+          <div id="panel-asistido" class="mode-extra hidden">
+            <button class="btn btn-sky" onclick="escanearEnHome()">Escanear Cultivo en HOME</button>
+            <button class="btn btn-primary" onclick="regarDetectadasSecas()">Regar Solo Secas Detectadas</button>
+          </div>
+
+          <div id="panel-autonomo" class="mode-extra hidden">
+            <div class="row-between">
+              <label for="inp-cooldown-h" class="small muted">Bloqueo mínimo entre riegos:</label>
+              <div class="input-mini">
+                <input id="inp-cooldown-h" type="number" value="6" min="1" max="48" />
+                <span>h</span>
+              </div>
+            </div>
+            <p class="muted small">
+              Regará automáticamente macetas detectadas como <strong>seca</strong> si el CNC está libre en HOME. Cualquier paro o control manual desactiva este modo.
+            </p>
+          </div>
+        </div>
+
         <div class="control-block">
           <h3>Ciclo Automático 4×4</h3>
           <label class="switch-row">
@@ -219,6 +287,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=5.0"></script>
+  <script src="app.js?v=6.0"></script>
 </body>
 </html>
