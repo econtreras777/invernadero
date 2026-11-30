@@ -4,6 +4,9 @@ let conectado = false;
 let celdaActiva = "P1";
 let posActual = { x: 0, y: 0, z: 0 };
 
+let topicCamImg = "";
+let topicCamAi = "";
+
 let colaTareas = [];
 let procesando = false;
 let cancelarCiclo = false;
@@ -12,32 +15,50 @@ let ackEsperadoActual = "";
 let autoHomeEjecutadoAlConectar = false;
 
 const plantasRegadas = new Set();
+const ultimoRiegoPlanta = {};
 let plantaEnCurso = null;
+
+// Estado de cámara e IA
+let modoOperacion = "MANUAL";
+let mostrarCajasIA = true;
+let mostrarRejillaCam = true;
+let camModoGrid = "4x3";
+let ultimasDetecciones = [];
+let estadoIAPlantas = {};
+let ultimoFrameMs = 0;
+let timerAutonomo = null;
+
+const PALABRAS_SECA = ["seca", "seco", "dry", "agua", "water", "sedienta"];
 
 async function iniciar() {
   const chkConectar = document.getElementById("chk-home-conectar");
   chkConectar.checked = localStorage.getItem("autoHomeWeb") === "1";
   chkConectar.addEventListener("change", () => {
     localStorage.setItem("autoHomeWeb", chkConectar.checked ? "1" : "0");
-    mostrarToast(
-      chkConectar.checked
-        ? "Auto-HOME al conectar activado"
-        : "Auto-HOME al conectar desactivado"
-    );
+    mostrarToast(chkConectar.checked ? "Auto-HOME al conectar activado" : "Auto-HOME al conectar desactivado");
   });
 
-  const inpTiempo = document.getElementById("inp-tiempo");
-  inpTiempo.addEventListener("input", actualizarEtiquetaSegundos);
+  document.getElementById("inp-tiempo").addEventListener("input", actualizarEtiquetaSegundos);
+  window.addEventListener("resize", dibujarOverlayCamara);
+
+  const camImg = document.getElementById("cam-feed");
+  camImg.onload = dibujarOverlayCamara;
+
+  setInterval(verificarEstadoCamara, 4000);
 
   try {
     const resp = await fetch("matriz_3x4.json?v=" + Date.now(), { cache: "no-store" });
     config = await resp.json();
+    const baseTopic = config.topic_cmd.replace(/\/cmd$/, "");
+    topicCamImg = baseTopic + "/cam/img";
+    topicCamAi = baseTopic + "/cam/ai";
+
     renderizarMatriz();
     seleccionarPlanta("P1");
     conectarBroker();
   } catch (err) {
     setEstado("Error cargando matriz_3x4.json", "error");
-    agregarLog("Error al cargar configuración JSON: " + err.message, "err");
+    agregarLog("Error JSON: " + err.message, "err");
   }
 }
 
@@ -61,8 +82,12 @@ function conectarBroker() {
     badge.className = "pill pill-online";
     mqttText.textContent = "EMQX Online";
     setEstado("Conectado y listo para operar", "idle");
+
     client.subscribe(config.topic_status);
-    agregarLog("Conectado a " + config.broker_wss, "rx");
+    client.subscribe(topicCamImg);
+    client.subscribe(topicCamAi);
+
+    agregarLog("Conectado a EMQX + tópicos de cámara", "rx");
     enviarRaw("POS");
 
     if (document.getElementById("chk-home-conectar").checked && !autoHomeEjecutadoAlConectar) {
@@ -71,7 +96,16 @@ function conectarBroker() {
     }
   });
 
-  client.on("message", (_, payload) => {
+  client.on("message", (topic, payload) => {
+    if (topic === topicCamImg) {
+      procesarImagenCamara(payload.toString());
+      return;
+    }
+    if (topic === topicCamAi) {
+      procesarDatosIA(payload.toString());
+      return;
+    }
+
     const msg = payload.toString().trim();
     agregarLog("← " + msg, "rx");
 
@@ -101,6 +135,304 @@ function conectarBroker() {
     setEstado("Sin conexión con el broker MQTT", "error");
   });
 }
+
+/* ===== CÁMARA E IA ===== */
+
+function procesarImagenCamara(dataUri) {
+  if (!dataUri || !dataUri.startsWith("data:image")) return;
+  const img = document.getElementById("cam-feed");
+  const placeholder = document.getElementById("cam-placeholder");
+
+  img.src = dataUri;
+  img.classList.remove("hidden");
+  placeholder.classList.add("hidden");
+
+  ultimoFrameMs = Date.now();
+  const badge = document.getElementById("cam-badge");
+  badge.className = "pill pill-online";
+  badge.innerHTML = '<span class="dot"></span>En vivo';
+
+  const hora = new Date().toLocaleTimeString("es-MX", { hour12: false });
+  document.getElementById("cam-meta").textContent =
+    `Último fotograma: ${hora} · ${Math.round(dataUri.length / 1024)} KB · ${ultimasDetecciones.length} detecciones`;
+}
+
+function verificarEstadoCamara() {
+  if (!ultimoFrameMs) return;
+  if (Date.now() - ultimoFrameMs > 12000) {
+    const badge = document.getElementById("cam-badge");
+    badge.className = "pill pill-offline";
+    badge.innerHTML = '<span class="dot"></span>En pausa';
+  }
+}
+
+function esEtiquetaSeca(label) {
+  const txt = String(label || "").toLowerCase();
+  return PALABRAS_SECA.some((p) => txt.includes(p));
+}
+
+function procesarDatosIA(rawStr) {
+  try {
+    const data = JSON.parse(rawStr);
+    ultimasDetecciones = Array.isArray(data.detections) ? data.detections : [];
+    mapearDeteccionesAPlantas();
+    renderizarTagsIA();
+    dibujarOverlayCamara();
+    renderizarMatriz();
+  } catch (_) {}
+}
+
+function obtenerDimensionesFuente() {
+  const img = document.getElementById("cam-feed");
+  const w = img && img.naturalWidth ? img.naturalWidth : 1280;
+  const h = img && img.naturalHeight ? img.naturalHeight : 720;
+  return { w, h };
+}
+
+function mapearDeteccionesAPlantas() {
+  const { w: srcW, h: srcH } = obtenerDimensionesFuente();
+  const filasVisibles = camModoGrid === "4x3" ? 3 : 4;
+  const nuevoMapa = {};
+
+  ultimasDetecciones.forEach((d) => {
+    const cx = Number(d.x) || 0;
+    const cy = Number(d.y) || 0;
+    const nx = cx <= 1 ? cx : cx / srcW;
+    const ny = cy <= 1 ? cy : cy / srcH;
+
+    const col = Math.max(0, Math.min(3, Math.floor(nx * 4)));
+    const fila = Math.max(0, Math.min(filasVisibles - 1, Math.floor(ny * filasVisibles)));
+    const clave = "P" + (fila * 4 + col + 1);
+
+    const score = Number(d.score) > 1 ? Math.round(Number(d.score)) : Math.round((Number(d.score) || 0) * 100);
+    const label = String(d.label || "obj");
+    const seca = esEtiquetaSeca(label);
+
+    if (!nuevoMapa[clave] || seca || score > nuevoMapa[clave].score) {
+      nuevoMapa[clave] = { label, score, seca };
+    }
+  });
+
+  estadoIAPlantas = nuevoMapa;
+}
+
+function renderizarTagsIA() {
+  const box = document.getElementById("cam-tags");
+  if (ultimasDetecciones.length === 0) {
+    box.innerHTML = '<span class="tag-empty">Sin objetos detectados en el cuadro actual</span>';
+    return;
+  }
+  box.innerHTML = ultimasDetecciones
+    .map((d) => {
+      const score = Number(d.score) > 1 ? Math.round(Number(d.score)) : Math.round((Number(d.score) || 0) * 100);
+      const cls = esEtiquetaSeca(d.label) ? "tag-det dry" : "tag-det";
+      return `<span class="${cls}">${d.label} (${score}%)</span>`;
+    })
+    .join("");
+}
+
+function dibujarOverlayCamara() {
+  const img = document.getElementById("cam-feed");
+  const canvas = document.getElementById("cam-overlay");
+  if (!canvas || !img) return;
+
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(rect.width));
+  canvas.height = Math.max(1, Math.round(rect.height));
+
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (img.classList.contains("hidden") || !img.naturalWidth) return;
+
+  // Calcular área real pintada por object-fit: contain
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const boxRatio = canvas.width / canvas.height;
+  let drawW = canvas.width;
+  let drawH = canvas.height;
+  let offX = 0;
+  let offY = 0;
+
+  if (imgRatio > boxRatio) {
+    drawH = canvas.width / imgRatio;
+    offY = (canvas.height - drawH) / 2;
+  } else {
+    drawW = canvas.height * imgRatio;
+    offX = (canvas.width - drawW) / 2;
+  }
+
+  // Rejilla de referencia 4x3 o 4x4
+  if (mostrarRejillaCam) {
+    const filas = camModoGrid === "4x3" ? 3 : 4;
+    const cols = 4;
+    const cw = drawW / cols;
+    const ch = drawH / filas;
+
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.font = "600 12px 'JetBrains Mono', monospace";
+
+    for (let f = 0; f < filas; f++) {
+      for (let c = 0; c < cols; c++) {
+        const x = offX + c * cw;
+        const y = offY + f * ch;
+        const clave = "P" + (f * 4 + c + 1);
+        const ia = estadoIAPlantas[clave];
+
+        if (ia && ia.seca) {
+          ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+          ctx.fillRect(x, y, cw, ch);
+        }
+        ctx.strokeRect(x, y, cw, ch);
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+        ctx.fillRect(x + 4, y + 4, 34, 18);
+        ctx.fillStyle = ia && ia.seca ? "#fde68a" : "#e2e8f0";
+        ctx.fillText(clave, x + 8, y + 17);
+      }
+    }
+  }
+
+  // Cajas YOLO11n
+  if (mostrarCajasIA && ultimasDetecciones.length > 0) {
+    const sx = drawW / img.naturalWidth;
+    const sy = drawH / img.naturalHeight;
+
+    ultimasDetecciones.forEach((d) => {
+      const rawX = Number(d.x) || 0;
+      const rawY = Number(d.y) || 0;
+      const rawW = Number(d.w) || 0;
+      const rawH = Number(d.h) || 0;
+
+      const bw = (rawW <= 1 ? rawW * img.naturalWidth : rawW) * sx;
+      const bh = (rawH <= 1 ? rawH * img.naturalHeight : rawH) * sy;
+      const cx = (rawX <= 1 ? rawX * img.naturalWidth : rawX) * sx;
+      const cy = (rawY <= 1 ? rawY * img.naturalHeight : rawY) * sy;
+
+      const x = Math.max(offX, offX + cx - bw / 2);
+      const y = Math.max(offY, offY + cy - bh / 2);
+      const score = Number(d.score) > 1 ? Math.round(Number(d.score)) : Math.round((Number(d.score) || 0) * 100);
+      const texto = `${d.label || "obj"} ${score}%`;
+      const seca = esEtiquetaSeca(d.label);
+
+      ctx.strokeStyle = seca ? "#f59e0b" : "#10b981";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, bw, bh);
+
+      ctx.font = "600 12px 'JetBrains Mono', monospace";
+      const tw = ctx.measureText(texto).width + 10;
+      const ty = Math.max(offY, y - 20);
+      ctx.fillStyle = seca ? "#f59e0b" : "#10b981";
+      ctx.fillRect(x, ty, tw, 19);
+      ctx.fillStyle = "#052e16";
+      ctx.fillText(texto, x + 5, ty + 14);
+    });
+  }
+}
+
+function toggleCajasIA() {
+  mostrarCajasIA = !mostrarCajasIA;
+  document.getElementById("btn-toggle-boxes").classList.toggle("active-toggle", mostrarCajasIA);
+  dibujarOverlayCamara();
+}
+
+function toggleRejillaCam() {
+  mostrarRejillaCam = !mostrarRejillaCam;
+  document.getElementById("btn-toggle-grid").classList.toggle("active-toggle", mostrarRejillaCam);
+  dibujarOverlayCamara();
+}
+
+function cambiarEncuadreCamara() {
+  camModoGrid = document.getElementById("sel-cam-grid").value;
+  mapearDeteccionesAPlantas();
+  dibujarOverlayCamara();
+  renderizarMatriz();
+}
+
+/* ===== MODOS MANUAL / ASISTIDO / AUTÓNOMO ===== */
+
+function cambiarModo(nuevoModo) {
+  modoOperacion = nuevoModo;
+  document.getElementById("lbl-modo-pill").textContent = nuevoModo;
+
+  ["MANUAL", "ASISTIDO", "AUTONOMO"].forEach((m) => {
+    document.getElementById("mode-" + m.toLowerCase()).classList.toggle("active", m === nuevoModo);
+  });
+
+  document.getElementById("panel-asistido").classList.toggle("hidden", nuevoModo !== "ASISTIDO");
+  document.getElementById("panel-autonomo").classList.toggle("hidden", nuevoModo !== "AUTONOMO");
+
+  const desc = document.getElementById("mode-desc");
+  if (timerAutonomo) {
+    clearInterval(timerAutonomo);
+    timerAutonomo = null;
+  }
+
+  if (nuevoModo === "MANUAL") {
+    desc.textContent = "Solo tú envías órdenes. La cámara muestra video y detecciones en tiempo real sin activar el riego.";
+  } else if (nuevoModo === "ASISTIDO") {
+    desc.textContent = "Lleva el cabezal a HOME para despejar la cámara, revisa qué macetas requieren agua y confirma el riego con un clic.";
+  } else {
+    desc.textContent = "Supervisión periódica activa. Si una maceta visible sale como seca fuera de bloqueo, se encola su riego automáticamente.";
+    timerAutonomo = setInterval(evaluarCicloAutonomo, 60000);
+    mostrarToast("Modo Autónomo activado");
+  }
+}
+
+function obtenerSecasDisponibles(aplicarCooldown) {
+  const maxVisible = camModoGrid === "4x3" ? 12 : 16;
+  const cooldownMs = (Number(document.getElementById("inp-cooldown-h").value) || 6) * 3600000;
+  const ahora = Date.now();
+  const lista = [];
+
+  for (let i = 1; i <= maxVisible; i++) {
+    const clave = "P" + i;
+    const ia = estadoIAPlantas[clave];
+    if (ia && ia.seca) {
+      const ult = ultimoRiegoPlanta[clave] || 0;
+      if (!aplicarCooldown || ahora - ult >= cooldownMs) {
+        lista.push(clave);
+      }
+    }
+  }
+  return lista;
+}
+
+async function escanearEnHome() {
+  if (!conectado) return mostrarToast("Sin conexión MQTT", "warn");
+  encolarTarea(["ESCANEO_HOME"]);
+}
+
+async function regarDetectadasSecas() {
+  const secas = obtenerSecasDisponibles(false);
+  if (secas.length === 0) {
+    mostrarToast("La IA no detecta macetas marcadas como secas ahora", "warn");
+    return;
+  }
+  const ok = await abrirModal(
+    "Confirmar Riego Asistido",
+    `Se regarán únicamente las macetas detectadas como secas: ${secas.join(", ")}.`
+  );
+  if (ok) {
+    secas.forEach((clave) => encolarTarea(["PLANTA", clave, true]));
+    encolarTarea(["GOTO", 0, 0, 0]);
+  }
+}
+
+function evaluarCicloAutonomo() {
+  if (modoOperacion !== "AUTONOMO" || !conectado || procesando || colaTareas.length > 0) return;
+  const enHome = Math.abs(posActual.x) < 25 && Math.abs(posActual.y) < 25 && Math.abs(posActual.z) < 25;
+  if (!enHome) return;
+
+  const secas = obtenerSecasDisponibles(true);
+  if (secas.length === 0) return;
+
+  agregarLog(`Autónomo: regando ${secas.join(", ")}`, "tx");
+  secas.forEach((clave) => encolarTarea(["PLANTA", clave, true]));
+  encolarTarea(["GOTO", 0, 0, 0]);
+}
+
+/* ===== COMUNICACIÓN Y COLA CNC ===== */
 
 function enviarRaw(cmd) {
   if (conectado && client) {
@@ -162,6 +494,19 @@ async function procesarCola() {
       const ok = await enviarYEsperarAck("HOME", "HOME_OK", 60000);
       setEstado(ok ? "Sistema calibrado en HOME (0,0,0)" : "No se recibió confirmación de HOME", ok ? "idle" : "error");
       if (ok) mostrarToast("Recalibración HOME completada");
+    } else if (tipo === "ESCANEO_HOME") {
+      setEstado("Despejando cabezal hacia HOME para escaneo IA...", "busy");
+      const ok = await enviarYEsperarAck("HOME", "HOME_OK", 60000);
+      if (ok) {
+        setEstado("Esperando captura limpia de la reCamera...", "busy");
+        await esperar(4000);
+        const secas = obtenerSecasDisponibles(false);
+        setEstado(
+          secas.length > 0 ? `Escaneo listo · Secas detectadas: ${secas.join(", ")}` : "Escaneo listo · Sin macetas secas detectadas",
+          "idle"
+        );
+        mostrarToast(secas.length > 0 ? `Detectadas secas: ${secas.join(", ")}` : "Escaneo completado");
+      }
     } else if (tipo === "HOMEZ") {
       setEstado("Subiendo eje Z a límite superior...", "busy");
       const ok = await enviarYEsperarAck("HOMEZ", "HOMEZ_OK", 30000);
@@ -250,6 +595,7 @@ async function ejecutarSecuenciaPlanta(clave, regar) {
     ok = await enviarYEsperarAck(cmd, "PLANTA_OK", 90000 + ms);
     if (ok) {
       plantasRegadas.add(clave);
+      ultimoRiegoPlanta[clave] = Date.now();
       setEstado(`${clave} regada · Z arriba en espera`, "idle");
     } else {
       setEstado(`Sin confirmación en ${clave}`, "error");
@@ -264,14 +610,28 @@ async function ejecutarSecuenciaPlanta(clave, regar) {
 function renderizarMatriz() {
   const cont = document.getElementById("grid-plantas");
   cont.innerHTML = "";
-  Object.entries(config.plantas).forEach(([clave, p]) => {
+  const maxVisible = camModoGrid === "4x3" ? 12 : 16;
+
+  Object.entries(config.plantas).forEach(([clave, p], idx) => {
     const div = document.createElement("button");
     div.type = "button";
     div.id = "celda-" + clave;
     div.className = "celda";
+
+    const ia = estadoIAPlantas[clave];
+    const fueraVista = idx + 1 > maxVisible;
+
     if (clave === celdaActiva) div.classList.add("activa");
     if (plantasRegadas.has(clave)) div.classList.add("regada");
+    if (ia && ia.seca) div.classList.add("seca-ia");
     if (clave === plantaEnCurso) div.classList.add("en-curso");
+
+    let badgeIA = "";
+    if (fueraVista) {
+      badgeIA = '<span class="celda-ai off">Fuera 4×3</span>';
+    } else if (ia) {
+      badgeIA = `<span class="celda-ai ${ia.seca ? "dry" : ""}">${ia.label} ${ia.score}%</span>`;
+    }
 
     div.innerHTML = `
       <div class="celda-top">
@@ -283,6 +643,7 @@ function renderizarMatriz() {
         <span>Z:${p.z}</span>
         <span>${(p.riego_ms / 1000).toFixed(1)}s</span>
       </div>
+      ${badgeIA}
     `;
     div.onclick = () => seleccionarPlanta(clave);
     cont.appendChild(div);
@@ -317,6 +678,7 @@ function recalibrarHome() {
 function moverManual(eje, dir) {
   if (!conectado) return mostrarToast("Sin conexión MQTT", "warn");
   if (procesando) return mostrarToast("Espera a que termine la operación actual", "warn");
+  if (modoOperacion === "AUTONOMO") cambiarModo("MANUAL");
   const pasos = Number(document.getElementById("sel-pasos").value) * dir;
   enviarRaw(`M${eje}${pasos}`);
 }
@@ -342,6 +704,7 @@ async function iniciarCicloZigzag() {
 }
 
 function paroEmergencia() {
+  if (modoOperacion === "AUTONOMO") cambiarModo("MANUAL");
   cancelarCiclo = true;
   colaTareas = [];
   plantaEnCurso = null;
@@ -385,8 +748,7 @@ function cambiarTab(nombre) {
 
 function setEstado(txt, tipo = "idle") {
   document.getElementById("lbl-estado").textContent = txt;
-  const dot = document.getElementById("status-dot");
-  dot.className = "status-dot " + tipo;
+  document.getElementById("status-dot").className = "status-dot " + tipo;
 }
 
 function mostrarProgreso(actual, total) {
