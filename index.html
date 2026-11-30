@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CNC Invernadero 3x4 - Control Remoto 4G MQTT</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>CNC Invernadero 4x4 - Control Remoto 4G MQTT</title>
+  <link rel="stylesheet" href="style.css?v=4x4" />
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="status-group">
-      <span id="badge-mqtt" class="badge offline">Desconectado HiveMQ</span>
+      <span id="badge-mqtt" class="badge offline">Desconectado EMQX</span>
       <span id="lbl-estado">Esperando conexión...</span>
     </div>
     <div id="lbl-coords" class="coords">X: 0 | Y: 0 | Z: 0</div>
@@ -60,12 +60,12 @@
         </div>
       </div>
 
-      <button class="btn green big" onclick="iniciarCicloZigzag()">INICIAR CICLO COMPLETO 3x4 (12 PLANTAS)</button>
+      <button class="btn green big" onclick="iniciarCicloZigzag()">INICIAR CICLO COMPLETO 4x4 (16 PLANTAS)</button>
       <button class="btn red big" onclick="paroEmergencia()">PARO DE EMERGENCIA (S)</button>
     </section>
 
     <section class="panel right">
-      <h2>Matriz de Cultivo 3x4 (Desde JSON)</h2>
+      <h2>Matriz de Cultivo 4x4 (Desde JSON)</h2>
       <p id="lbl-seleccion" class="info-bar">Selecciona una planta</p>
       <div id="grid-plantas" class="grid-3x4"></div>
 
@@ -77,6 +77,6 @@
     </section>
   </main>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=4x4"></script>
 </body>
 </html>
