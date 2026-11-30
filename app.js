@@ -11,7 +11,7 @@ let resolverAckActual = null;
 let ackEsperadoActual = "";
 
 async function iniciar() {
-  const resp = await fetch("matriz_3x4.json?v=" + Date.now(), { cache: "no-store" });
+  const resp = await fetch("matriz_3x4.json");
   config = await resp.json();
   renderizarMatriz();
   seleccionarPlanta("P1");
@@ -124,12 +124,7 @@ async function procesarCola() {
       await enviarYEsperarAck("BOMBA", "RIEGO_OK", ms + 10000);
       setEstado("Prueba de bomba finalizada");
     } else if (tipo === "CICLO") {
-      const zigzag = [
-        "P1", "P2", "P3", "P4",
-        "P8", "P7", "P6", "P5",
-        "P9", "P10", "P11", "P12",
-        "P16", "P15", "P14", "P13"
-      ];
+      const zigzag = ["P1", "P2", "P3", "P4", "P8", "P7", "P6", "P5", "P9", "P10", "P11", "P12"];
       for (const clave of zigzag) {
         if (cancelarCiclo) break;
         const ok = await ejecutarSecuenciaPlanta(clave, true);
@@ -142,7 +137,7 @@ async function procesarCola() {
       if (!cancelarCiclo) {
         setEstado("Regresando a Origen (0,0,0)...");
         await enviarYEsperarAck("GOTO:0,0,0", "GOTO_OK", 65000);
-        setEstado("Ciclo 4x4 completado");
+        setEstado("Ciclo 3x4 completado");
       }
     }
   }
@@ -154,18 +149,16 @@ async function ejecutarSecuenciaPlanta(clave, regar) {
   seleccionarPlanta(clave);
 
   if (!regar) {
-    const cmd = `GOTO:${p.x},${p.y},${p.z}`;
-    setEstado(`Enviando ${clave}: ${cmd}`);
-    const ok = await enviarYEsperarAck(cmd, "GOTO_OK", 65000);
+    setEstado(`Posicionando en ${clave}...`);
+    const ok = await enviarYEsperarAck(`GOTO:${p.x},${p.y},${p.z}`, "GOTO_OK", 65000);
     if (ok) setEstado(`Posicionado en ${clave}`);
     return ok;
   }
 
   const ms = Number(document.getElementById("inp-tiempo").value) || p.riego_ms;
   p.riego_ms = ms;
-  const cmd = `PLANTA:${p.x},${p.y},${p.z},${ms}`;
-  setEstado(`Enviando ${clave}: ${cmd}`);
-  const ok = await enviarYEsperarAck(cmd, "PLANTA_OK", 90000 + ms);
+  setEstado(`Ejecutando ciclo completo en ${clave}...`);
+  const ok = await enviarYEsperarAck(`PLANTA:${p.x},${p.y},${p.z},${ms}`, "PLANTA_OK", 90000 + ms);
   if (ok) setEstado(`${clave} regada y Z arriba en espera`);
   return ok;
 }
@@ -210,7 +203,7 @@ function irPlantaSeleccionada(regar) {
 }
 
 function iniciarCicloZigzag() {
-  if (confirm("¿Iniciar recorrido automático en zigzag por las 16 plantas?")) {
+  if (confirm("¿Iniciar recorrido automático en zigzag por las 12 plantas?")) {
     encolarTarea(["CICLO"]);
   }
 }
