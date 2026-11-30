@@ -2,81 +2,223 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CNC Invernadero 4x4 - Control Remoto 4G MQTT</title>
-  <link rel="stylesheet" href="style.css?v=4x4" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AgroCNC 4×4 · Control Remoto 4G</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=5.0" />
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="status-group">
-      <span id="badge-mqtt" class="badge offline">Desconectado EMQX</span>
-      <span id="lbl-estado">Esperando conexión...</span>
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22v-9" />
+          <path d="M12 13C12 8 16 4 21 4c0 5-4 9-9 9Z" />
+          <path d="M12 15c0-4-3.5-7.5-8-7.5 0 4.5 3.5 7.5 8 7.5Z" />
+        </svg>
+      </div>
+      <div>
+        <h1>AgroCNC 4×4</h1>
+        <span class="subtitle">Invernadero Autónomo · 4G MQTT</span>
+      </div>
     </div>
-    <div id="lbl-coords" class="coords">X: 0 | Y: 0 | Z: 0</div>
+
+    <div class="topbar-actions">
+      <div id="badge-mqtt" class="pill pill-offline">
+        <span class="dot"></span>
+        <span id="mqtt-text">Desconectado</span>
+      </div>
+      <span id="queue-badge" class="pill pill-queue hidden">Cola: 0</span>
+      <button class="btn btn-sm btn-outline-purple" onclick="recalibrarHome()" title="Ir a finales de carrera y reiniciar a (0,0,0)">
+        Recalibrar HOME
+      </button>
+      <button class="btn btn-sm btn-danger estop-top" onclick="paroEmergencia()">
+        PARO (S)
+      </button>
+    </div>
   </header>
 
-  <main class="layout">
-    <section class="panel left">
-      <h2>Operación y Control Manual</h2>
-      <button class="btn purple" onclick="encolarTarea(['HOME'])">HOME FÍSICO (X+, Y-, Z-) = (0,0,0)</button>
-      <div class="row">
-        <button class="btn orange" onclick="encolarTarea(['HOMEZ'])">Subir Z a Limit (HOMEZ)</button>
-        <button class="btn cyan" onclick="encolarTarea(['GOTO', 0, 0, 0])">Origen (0,0,0)</button>
-      </div>
+  <section class="telemetry-strip">
+    <div class="status-banner">
+      <span id="status-dot" class="status-dot idle"></span>
+      <span id="lbl-estado">Esperando conexión al broker...</span>
+    </div>
 
-      <div class="box">
-        <h3>Bomba L298N (Pines 36, 38, 40)</h3>
-        <div class="row">
-          <label for="inp-tiempo">Tiempo riego (ms):</label>
-          <input id="inp-tiempo" type="number" value="2500" min="200" max="30000" />
+    <div class="coords-group">
+      <div class="coord-chip"><span>X</span><strong id="coord-x">0</strong></div>
+      <div class="coord-chip"><span>Y</span><strong id="coord-y">0</strong></div>
+      <div class="coord-chip"><span>Z</span><strong id="coord-z">0</strong></div>
+    </div>
+  </section>
+
+  <div id="cycle-progress-wrap" class="progress-card hidden">
+    <div class="progress-head">
+      <span id="cycle-progress-text">Ciclo automático: 0 / 16 plantas</span>
+      <span id="cycle-progress-pct">0%</span>
+    </div>
+    <div class="progress-track">
+      <div id="cycle-progress-fill" class="progress-fill" style="width: 0%"></div>
+    </div>
+  </div>
+
+  <main class="dashboard">
+    <section class="card matrix-section">
+      <div class="card-header">
+        <div>
+          <h2>Matriz de Cultivo 4×4</h2>
+          <p class="muted">Selecciona una planta para posicionar, regar o ajustar tiempo</p>
         </div>
-        <button class="btn orange" onclick="probarBomba()">Probar / Purgar Bomba</button>
-      </div>
-
-      <div class="box">
-        <h3>Control Manual (Pasos)</h3>
-        <select id="sel-pasos">
-          <option value="50">50 pasos</option>
-          <option value="200" selected>200 pasos</option>
-          <option value="800">800 pasos</option>
-          <option value="2000">2000 pasos</option>
-        </select>
-        <div class="pad">
-          <div></div>
-          <button class="btn slate" onclick="moverManual('Y', 1)">Y +</button>
-          <div></div>
-          <button class="btn slate" onclick="moverManual('Z', 1)">Z+ Bajar</button>
-
-          <button class="btn slate" onclick="moverManual('X', -1)">X -</button>
-          <div></div>
-          <button class="btn slate" onclick="moverManual('X', 1)">X +</button>
-          <div></div>
-
-          <div></div>
-          <button class="btn slate" onclick="moverManual('Y', -1)">Y -</button>
-          <div></div>
-          <button class="btn slate" onclick="moverManual('Z', -1)">Z- Subir</button>
+        <div class="legend">
+          <span class="legend-item"><i class="lg-dot lg-idle"></i>Lista</span>
+          <span class="legend-item"><i class="lg-dot lg-sel"></i>Activa</span>
+          <span class="legend-item"><i class="lg-dot lg-done"></i>Regada</span>
         </div>
       </div>
 
-      <button class="btn green big" onclick="iniciarCicloZigzag()">INICIAR CICLO COMPLETO 4x4 (16 PLANTAS)</button>
-      <button class="btn red big" onclick="paroEmergencia()">PARO DE EMERGENCIA (S)</button>
-    </section>
+      <div id="grid-plantas" class="grid-4x4"></div>
 
-    <section class="panel right">
-      <h2>Matriz de Cultivo 4x4 (Desde JSON)</h2>
-      <p id="lbl-seleccion" class="info-bar">Selecciona una planta</p>
-      <div id="grid-plantas" class="grid-3x4"></div>
+      <div class="selected-bar">
+        <div class="selected-info">
+          <div class="selected-title">
+            <span id="sel-clave" class="tag-plant">P1</span>
+            <span id="sel-pos-tag" class="muted">Fila 0 · Col 0</span>
+          </div>
+          <div class="selected-coords">
+            <span>X: <strong id="sel-x">0</strong></span>
+            <span>Y: <strong id="sel-y">0</strong></span>
+            <span>Z: <strong id="sel-z">0</strong></span>
+          </div>
+        </div>
 
-      <div class="row actions">
-        <button class="btn cyan" onclick="irPlantaSeleccionada(false)">Ir a Planta (Solo Posicionar)</button>
-        <button class="btn green" onclick="irPlantaSeleccionada(true)">Ir a Planta, Regar y Subir Z</button>
-        <button class="btn pink" onclick="descargarJsonActualizado()">Guardar Posición y Descargar JSON</button>
+        <div class="selected-actions">
+          <button class="btn btn-sky" onclick="irPlantaSeleccionada(false)">Solo Posicionar</button>
+          <button class="btn btn-primary" onclick="irPlantaSeleccionada(true)">Ir, Regar y Subir Z</button>
+        </div>
       </div>
     </section>
+
+    <aside class="card control-section">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="operacion" onclick="cambiarTab('operacion')">Operación</button>
+        <button class="tab" data-tab="manual" onclick="cambiarTab('manual')">Manual</button>
+        <button class="tab" data-tab="consola" onclick="cambiarTab('consola')">Consola</button>
+      </nav>
+
+      <div id="tab-operacion" class="tab-panel active">
+        <div class="control-block">
+          <h3>Ciclo Automático 4×4</h3>
+          <label class="switch-row">
+            <span>Recalibrar HOME antes de iniciar ciclo</span>
+            <input type="checkbox" id="chk-home-ciclo" checked />
+          </label>
+          <button class="btn btn-primary btn-lg" onclick="iniciarCicloZigzag()">
+            Iniciar Ciclo Completo (16 Plantas)
+          </button>
+        </div>
+
+        <div class="control-block">
+          <h3>Calibración y Referencia</h3>
+          <button class="btn btn-purple" onclick="recalibrarHome()">
+            Recalibrar Sistema (Ir a HOME 0,0,0)
+          </button>
+          <div class="btn-grid-2">
+            <button class="btn btn-amber" onclick="encolarTarea(['HOMEZ'])">Subir Z (HOMEZ)</button>
+            <button class="btn btn-secondary" onclick="encolarTarea(['GOTO', 0, 0, 0])">Ir a Origen (0,0,0)</button>
+          </div>
+          <label class="switch-row compact">
+            <span>Auto-HOME al conectar esta web</span>
+            <input type="checkbox" id="chk-home-conectar" />
+          </label>
+        </div>
+
+        <div class="control-block">
+          <div class="block-head">
+            <h3>Bomba de Riego</h3>
+            <span id="lbl-tiempo-seg" class="mono-pill">2.5 s</span>
+          </div>
+          <div class="input-group">
+            <input id="inp-tiempo" type="number" value="2500" min="200" max="30000" step="100" />
+            <span class="input-unit">ms</span>
+          </div>
+          <button class="btn btn-amber" onclick="probarBomba()">Probar / Purgar Bomba</button>
+        </div>
+      </div>
+
+      <div id="tab-manual" class="tab-panel">
+        <div class="control-block">
+          <div class="block-head">
+            <h3>Movimiento Manual</h3>
+            <span class="muted">Por pasos</span>
+          </div>
+          <select id="sel-pasos" class="select-input">
+            <option value="50">50 pasos (Fino)</option>
+            <option value="200" selected>200 pasos (Normal)</option>
+            <option value="800">800 pasos (Medio)</option>
+            <option value="2000">2000 pasos (Largo)</option>
+            <option value="5000">5000 pasos (Extendido)</option>
+          </select>
+
+          <div class="jog-container">
+            <div class="jog-xy">
+              <div></div>
+              <button class="btn btn-jog" onclick="moverManual('Y', 1)">Y+</button>
+              <div></div>
+              <button class="btn btn-jog" onclick="moverManual('X', -1)">X−</button>
+              <div class="jog-center">XY</div>
+              <button class="btn btn-jog" onclick="moverManual('X', 1)">X+</button>
+              <div></div>
+              <button class="btn btn-jog" onclick="moverManual('Y', -1)">Y−</button>
+              <div></div>
+            </div>
+
+            <div class="jog-z">
+              <button class="btn btn-jog btn-jog-z" onclick="moverManual('Z', -1)">Z−<small>Subir</small></button>
+              <button class="btn btn-jog btn-jog-z" onclick="moverManual('Z', 1)">Z+<small>Bajar</small></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-block">
+          <h3>Guardar Ajuste en Celda Activa</h3>
+          <p class="muted small">Actualiza las coordenadas de la planta seleccionada con la lectura actual de los encoders y descarga el JSON.</p>
+          <button class="btn btn-secondary" onclick="descargarJsonActualizado()">
+            Guardar en Celda y Descargar JSON
+          </button>
+        </div>
+      </div>
+
+      <div id="tab-consola" class="tab-panel">
+        <div class="block-head">
+          <h3>Registro MQTT en Vivo</h3>
+          <button class="btn-link" onclick="limpiarConsola()">Limpiar</button>
+        </div>
+        <div id="log-container" class="console-box"></div>
+      </div>
+
+      <div class="estop-footer">
+        <button class="btn btn-danger btn-lg" onclick="paroEmergencia()">
+          PARO DE EMERGENCIA (S)
+        </button>
+      </div>
+    </aside>
   </main>
 
-  <script src="app.js?v=4x4"></script>
+  <div id="toast-container" class="toast-container"></div>
+
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modal-title">Confirmar acción</h3>
+      <p id="modal-body"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-secondary">Cancelar</button>
+        <button id="modal-confirm" class="btn btn-primary">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=5.0"></script>
 </body>
 </html>
